@@ -1,0 +1,48 @@
+name: Banking Backend DevSecOps CI
+
+on:
+  push:
+    branches: [ "main", "develop" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  security-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f crypto/requirements.txt ]; then pip install -r crypto/requirements.txt; fi
+          if [ -f auth/requirements.txt ]; then pip install -r auth/requirements.txt; fi
+          pip install pytest bandit pip-audit
+
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Static Application Security Testing (Bandit)
+        run: bandit -r crypto auth -ll
+
+      - name: Dependency vulnerability audit (pip-audit)
+        run: |
+          if [ -f crypto/requirements.txt ]; then pip-audit -r crypto/requirements.txt; fi
+          if [ -f auth/requirements.txt ]; then pip-audit -r auth/requirements.txt; fi
+
+      - name: Run Crypto & Auth verification scripts
+        run: |
+          python crypto/01_aes_gcm_at_rest.py
+          python crypto/02_tls13_server.py
+          python crypto/03_argon2id_passwords.py
+          python crypto/04_ecdsa_transfer_signature.py
+          python auth/auth_service.py
+          python auth/rbac_and_idor.py

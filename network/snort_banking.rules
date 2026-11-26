@@ -1,0 +1,11 @@
+# Snort IDS/IPS Rules — Banking Mobile Backend
+# $DMZ_NET = 10.10.1.0/24, $APP_NET = 10.10.2.0/24, $DATA_NET = 10.10.3.0/24
+
+# Alert on any connection attempt from outside/DMZ directly to Data Zone database port 5432
+alert tcp !$APP_NET any -> $DATA_NET 5432 (msg:"BANK-IDS Unauthorized access attempt to Data Zone DB"; flags:S; detection_filter:track by_src, count 1, seconds 10; sid:2000001; rev:1;)
+
+# Alert on repeated failed login responses (HTTP 401/403) on /api/login (credential stuffing / brute force)
+alert tcp $APP_NET any -> $DMZ_NET any (msg:"BANK-IDS Repeated failed logins on /api/login"; content:"401"; threshold:type threshold, track by_dst, count 8, seconds 60; sid:2000002; rev:1;)
+
+# Alert on high-value transfer requests on POST /api/transfers for SOC monitoring
+alert tcp any any -> $DMZ_NET 443 (msg:"BANK-IDS High-value fund transfer request submitted (DF3)"; content:"POST"; content:"/api/transfers"; pcre:"/\"amount\"\s*:\s*([1-9][0-9]{5,}|[5-9][0-9]{4})/"; sid:2000003; rev:1;)
