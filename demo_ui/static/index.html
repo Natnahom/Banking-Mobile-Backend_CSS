@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ExampleBank — Enterprise Security Architecture Demo</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+    <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-10">
+        <div class="max-w-7xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <span class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">Option C · Banking Mobile
+                    Backend</span>
+                <h1 class="text-xl font-bold text-white">Enterprise Security Architecture — End-to-End Demo (Tasks 1–4)
+                </h1>
+            </div>
+            <div id="sessionBadge"
+                class="text-xs px-3 py-1.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300">
+                Not authenticated
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-6 py-6 space-y-6">
+        <!-- Task 1 Trust Boundaries Banner -->
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h2 class="text-sm font-semibold uppercase tracking-wider text-sky-400">Task 1 Blueprint · Trust
+                    Boundaries & Critical Flows</h2>
+                <span class="text-xs text-slate-400">Internet → DMZ (WAF/TLS 1.3) → Application Zone → Data Zone (D1,
+                    D2, D3)</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+                    <div class="font-semibold text-rose-400">1. Internet (Untrusted)</div>
+                    <p class="text-slate-400 mt-1">Mobile Banking App sends DF1, DF2, DF3 over TLS 1.3 (:443).</p>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-950 border border-amber-500/30">
+                    <div class="font-semibold text-amber-400">2. DMZ (10.10.1.0/24)</div>
+                    <p class="text-slate-400 mt-1">Cisco ASA Firewall + Nginx TLS 1.3 + ModSecurity WAF filters
+                        requests.</p>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-950 border border-indigo-500/30">
+                    <div class="font-semibold text-indigo-400">3. Application Zone (10.10.2.0/24)</div>
+                    <p class="text-slate-400 mt-1">Auth, Accounts & Transfers APIs enforce JWT, MFA, RBAC, IDOR & ECDSA.
+                    </p>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-950 border border-emerald-500/30">
+                    <div class="font-semibold text-emerald-400">4. Data Zone (10.10.3.0/24)</div>
+                    <p class="text-slate-400 mt-1">D1 (Argon2id), D2 (AES-256-GCM), D3 (ECDSA Audit Log). No public
+                        access.</p>
+                </div>
+            </div>
+        </section>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Column 1: Task 2 & 3 Auth (Argon2id + TOTP + JWT) -->
+            <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                <div>
+                    <span class="text-xs font-semibold text-indigo-400 uppercase">DF1 · Task 2 (Argon2id) + Task 3 (MFA
+                        & JWT)</span>
+                    <h2 class="text-lg font-bold text-white mt-0.5">1. Secure Login & JWT</h2>
+                </div>
+
+                <div class="space-y-2 text-xs">
+                    <label class="block text-slate-400">Quick-Fill Demo User (from D1 Credentials Store)</label>
+                    <div id="userButtons" class="flex flex-wrap gap-2"></div>
+                </div>
+
+                <div class="space-y-3 text-sm">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Username</label>
+                        <input id="loginUser"
+                            class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                            value="alice" />
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Password (verified via Argon2id)</label>
+                        <input id="loginPass" type="password"
+                            class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                            value="AlicePass!2026" />
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Live TOTP MFA Code (pyotp)</label>
+                        <input id="loginTotp"
+                            class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 font-mono text-emerald-400" />
+                    </div>
+                    <button onclick="doLogin()"
+                        class="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-semibold text-white transition">
+                        POST /api/login
+                    </button>
+                </div>
+
+                <div class="pt-2 border-t border-slate-800 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs text-slate-400">JWT "none" Algorithm Attack Test</span>
+                        <button onclick="testJwtNone()"
+                            class="px-2.5 py-1 text-xs rounded bg-rose-600/20 text-rose-300 border border-rose-500/40 hover:bg-rose-600/30">
+                            Send Forged alg:none
+                        </button>
+                    </div>
+                    <pre id="authOutput"
+                        class="text-xs bg-slate-950 border border-slate-800 rounded-lg p-3 overflow-x-auto text-slate-300 max-h-48">Log in to inspect HS256 JWT claims...</pre>
+                </div>
+            </section>
+
+            <!-- Column 2: Task 2 (AES-256-GCM) + Task 3 (IDOR Fix) -->
+            <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                <div>
+                    <span class="text-xs font-semibold text-amber-400 uppercase">DF2 · Task 2 (AES-256-GCM) + Task 3
+                        (IDOR)</span>
+                    <h2 class="text-lg font-bold text-white mt-0.5">2. Account Vault & IDOR Check</h2>
+                </div>
+
+                <div class="text-xs space-y-1.5">
+                    <div class="text-slate-400 font-medium">D2 Accounts DB (Encrypted at Rest):</div>
+                    <div id="d2Rows" class="space-y-1.5"></div>
+                </div>
+
+                <div class="space-y-2 text-sm">
+                    <label class="block text-xs text-slate-400">Target Account Record ID</label>
+                    <select id="recordIdSelect"
+                        class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                        <option value="acc-1001">acc-1001 (Alice's Account)</option>
+                        <option value="acc-2002">acc-2002 (Bob's Account)</option>
+                    </select>
+                    <div class="grid grid-cols-2 gap-2 pt-1">
+                        <button onclick="fetchRecord(true)"
+                            class="py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">
+                            Secure GET /api/record/{id}
+                        </button>
+                        <button onclick="fetchRecord(false)"
+                            class="py-2 px-3 rounded-lg bg-amber-600/80 hover:bg-amber-600 text-xs font-semibold text-white">
+                            Vulnerable Endpoint (IDOR)
+                        </button>
+                    </div>
+                </div>
+
+                <pre id="recordOutput"
+                    class="text-xs bg-slate-950 border border-slate-800 rounded-lg p-3 overflow-x-auto text-slate-300 max-h-56">Select an account ID and query DF2...</pre>
+            </section>
+
+            <!-- Column 3: Task 2 (ECDSA P-256) + Task 3 (RBAC) + Task 4 (Perimeter) -->
+            <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                <div>
+                    <span class="text-xs font-semibold text-emerald-400 uppercase">DF3 · Task 2 (ECDSA) + Task 3
+                        (RBAC)</span>
+                    <h2 class="text-lg font-bold text-white mt-0.5">3. Signed Transfers & Admin RBAC</h2>
+                </div>
+
+                <div class="space-y-2.5 text-sm">
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-xs text-slate-400 mb-1">From Account</label>
+                            <input id="txFrom"
+                                class="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                                value="acc-1001" />
+                        </div>
+                        <div>
+                            <label class="block text-xs text-slate-400 mb-1">To Account</label>
+                            <input id="txTo"
+                                class="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                                value="acc-2002" />
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Amount (ETB) — ≥ 50,000 requires Admin
+                            RBAC</label>
+                        <input id="txAmount" type="number"
+                            class="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                            value="50000" />
+                    </div>
+                    <label class="flex items-center gap-2 text-xs text-rose-300 cursor-pointer">
+                        <input id="tamperCheck" type="checkbox" class="rounded bg-slate-950 border-slate-700" />
+                        Simulate MITM tampering after ECDSA P-256 signing
+                    </label>
+                    <button onclick="submitTransfer()"
+                        class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-semibold text-white text-xs">
+                        Sign (ECDSA P-256) & POST /api/transfers
+                    </button>
+                </div>
+
+                <div class="pt-2 border-t border-slate-800 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs text-slate-400">D3 Transaction Log & @require_role("Admin")</span>
+                    </div>
+                    <div id="txList" class="space-y-2 max-h-44 overflow-y-auto text-xs"></div>
+                </div>
+            </section>
+        </div>
+
+        <!-- Task 4 Live Perimeter & Zone Telemetry -->
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <span class="text-xs font-semibold text-cyan-400 uppercase">Task 4 · Network Perimeter, WAF & IDS
+                        Telemetry</span>
+                    <h2 class="text-base font-bold text-white">Live Security Zone Audit Feed</h2>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button onclick="testWafSqli()"
+                        class="px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs hover:bg-amber-500/30">
+                        Test DMZ WAF (SQLi Probe)
+                    </button>
+                    <button onclick="testDbFirewall()"
+                        class="px-3 py-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs hover:bg-rose-500/30">
+                        Test Cisco ASA ACL (External → DB :5432)
+                    </button>
+                </div>
+            </div>
+            <div id="eventFeed" class="space-y-1.5 text-xs font-mono max-h-52 overflow-y-auto"></div>
+        </section>
+    </main>
+
+    <script>
+        let authToken = null;
+        let currentClaims = null;
+
+        async function refreshState() {
+            const res = await fetch('/api/demo/state');
+            const data = await res.json();
+
+            const userBtns = document.getElementById('userButtons');
+            userBtns.innerHTML = data.users.map(u => `
+        <button onclick="fillUser('${u.username}', '${u.password_hint}', '${u.live_totp}', '${u.account_id}')"
+          class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">
+          ${u.username} <span class="text-slate-400">(${u.role})</span>
+        </button>
+      `).join('');
+
+            const selectedUser = document.getElementById('loginUser').value;
+            const matched = data.users.find(u => u.username === selectedUser);
+            if (matched) {
+                document.getElementById('loginTotp').value = matched.live_totp;
+            }
+
+            document.getElementById('d2Rows').innerHTML = data.d2_encrypted_rows.map(r => `
+        <div class="p-2 rounded bg-slate-950 border border-slate-800 font-mono text-[11px]">
+          <span class="text-emerald-400 font-bold">${r.record_id}</span> (${r.owner_id}):
+          <span class="text-slate-400 break-all">${r.ciphertext_preview}</span>
+        </div>
+      `).join('');
+
+            const txList = document.getElementById('txList');
+            txList.innerHTML = data.d3_transactions.length === 0
+                ? '<div class="text-slate-500">No transfers in D3 yet.</div>'
+                : data.d3_transactions.map(tx => `
+          <div class="p-2.5 rounded bg-slate-950 border border-slate-800 space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-white">${tx.transfer_id} · ${tx.payload.amount} ETB</span>
+              <span class="px-2 py-0.5 rounded text-[10px] ${tx.status.includes('PENDING') ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}">${tx.status}</span>
+            </div>
+            <div class="text-slate-400">${tx.payload.from_account} → ${tx.payload.to_account} (by ${tx.initiated_by})</div>
+            ${tx.status === 'PENDING_ADMIN_APPROVAL' ? `
+              <button onclick="approveTx('${tx.transfer_id}')" class="mt-1 px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+                PUT /api/transfers/${tx.transfer_id}/approve (@require_role("Admin"))
+              </button>
+            ` : ''}
+          </div>
+        `).join('');
+
+            document.getElementById('eventFeed').innerHTML = data.zone_events.length === 0
+                ? '<div class="text-slate-500">Interact with any panel above to observe live cross-zone security events...</div>'
+                : data.zone_events.map(ev => `
+          <div class="p-2 rounded bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="text-slate-500">[${ev.time}]</span>
+              <span class="text-cyan-400 font-semibold">${ev.zone}</span> ·
+              <span class="text-slate-200">${ev.flow}</span> —
+              <span class="text-slate-400">${ev.detail}</span>
+            </div>
+            <span class="px-2 py-0.5 rounded text-[11px] ${ev.status.includes('BLOCKED') || ev.status.includes('DENIED') || ev.status.includes('REJECTED') || ev.status.includes('LEAK') ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'}">
+              ${ev.status}
+            </span>
+          </div>
+        `).join('');
+        }
+
+        function fillUser(username, password, totp, accountId) {
+            document.getElementById('loginUser').value = username;
+            document.getElementById('loginPass').value = password;
+            document.getElementById('loginTotp').value = totp;
+            if (accountId !== 'acc-9000') {
+                document.getElementById('txFrom').value = accountId;
+            }
+        }
+
+        async function doLogin() {
+            const res = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    username: document.getElementById('loginUser').value,
+                    password: document.getElementById('loginPass').value,
+                    totp_code: document.getElementById('loginTotp').value
+                })
+            });
+            const data = await res.json();
+            document.getElementById('authOutput').textContent = JSON.stringify(data, null, 2);
+            if (res.ok) {
+                authToken = data.access_token;
+                currentClaims = data.claims;
+                document.getElementById('sessionBadge').innerHTML =
+                    `Logged in as <strong class="text-emerald-400">${currentClaims.sub}</strong> · Role: <strong class="text-indigo-300">${currentClaims.role}</strong>`;
+            }
+            refreshState();
+        }
+
+        async function testJwtNone() {
+            const res = await fetch('/api/lab/test-jwt-none', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ forged_role: 'Admin' })
+            });
+            document.getElementById('authOutput').textContent = JSON.stringify(await res.json(), null, 2);
+            refreshState();
+        }
+
+        async function fetchRecord(secure) {
+            const id = document.getElementById('recordIdSelect').value;
+            const url = secure ? `/api/record/${id}` : `/api/vulnerable/record/${id}`;
+            const res = await fetch(url, {
+                headers: authToken ? { 'Authorization': `Bearer ${authToken}` } : {}
+            });
+            document.getElementById('recordOutput').textContent = JSON.stringify(await res.json(), null, 2);
+            refreshState();
+        }
+
+        async function submitTransfer() {
+            const res = await fetch('/api/transfers', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {})
+                },
+                body: JSON.stringify({
+                    from_account: document.getElementById('txFrom').value,
+                    to_account: document.getElementById('txTo').value,
+                    amount: parseFloat(document.getElementById('txAmount').value),
+                    tamper_after_sign: document.getElementById('tamperCheck').checked
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                alert(data.detail);
+            }
+            refreshState();
+        }
+
+        async function approveTx(txId) {
+            const res = await fetch(`/api/transfers/${txId}/approve`, {
+                method: 'PUT',
+                headers: authToken ? { 'Authorization': `Bearer ${authToken}` } : {}
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                alert(data.detail);
+            }
+            refreshState();
+        }
+
+        async function testWafSqli() {
+            const res = await fetch('/api/record/acc-1001?id=1%20UNION%20SELECT%20*');
+            alert(JSON.stringify(await res.json()));
+            refreshState();
+        }
+
+        async function testDbFirewall() {
+            const res = await fetch('/api/lab/simulate-db-probe', { method: 'POST' });
+            alert(JSON.stringify(await res.json(), null, 2));
+            refreshState();
+        }
+
+        refreshState();
+        setInterval(refreshState, 5000);
+    </script>
+</body>
+
+</html>
