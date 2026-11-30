@@ -1,0 +1,39 @@
+! ---- Interfaces: one per Task 1 zone ----------------------------------------
+interface GigabitEthernet0/0
+ nameif outside
+ security-level 0
+ ip address 203.0.113.1 255.255.255.0
+interface GigabitEthernet0/1
+ nameif dmz
+ security-level 50
+ ip address 10.10.1.1 255.255.255.0
+interface GigabitEthernet0/2
+ nameif app_zone
+ security-level 75
+ ip address 10.10.2.1 255.255.255.0
+interface GigabitEthernet0/3
+ nameif data_zone
+ security-level 100
+ ip address 10.10.3.1 255.255.255.0
+!
+! ---- Static NAT: public address -> WAF / Nginx gateway in the DMZ ------------
+object network OBJ_GATEWAY
+ host 10.10.1.10
+ nat (dmz,outside) static 203.0.113.10
+!
+! ---- ACL 1: outside -> DMZ (HTTPS to the gateway only; real IP after NAT) ----
+access-list OUTSIDE_IN extended permit tcp any host 10.10.1.10 eq 443
+access-list OUTSIDE_IN extended deny ip any any log critical
+! ---- ACL 2: DMZ -> app zone (gateway to microservices on TCP 8000) -----------
+access-list DMZ_TO_APP extended permit tcp host 10.10.1.10 10.10.2.0 255.255.255.0 eq 8000
+access-list DMZ_TO_APP extended deny ip any any log warning
+! ---- ACL 3: app zone -> data zone (PostgreSQL only) --------------------------
+access-list APP_TO_DATA extended permit tcp 10.10.2.0 255.255.255.0 10.10.3.0 255.255.255.0 eq 5432
+access-list APP_TO_DATA extended deny ip any any log critical
+! ---- ACL 4: data zone may not initiate any connection ------------------------
+access-list DATA_IN extended deny ip any any log critical
+!
+access-group OUTSIDE_IN in interface outside
+access-group DMZ_TO_APP in interface dmz
+access-group APP_TO_DATA in interface app_zone
+access-group DATA_IN in interface data_zone

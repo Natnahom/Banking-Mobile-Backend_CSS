@@ -1,60 +1,31 @@
+"""Task 2.1 - AES-256-GCM encryption of a record in D2 (Accounts DB). Mitigates T4."""
 import json
 import os
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
-def encrypt_record(record: dict, key: bytes, record_id: str) -> bytes:
-    if len(key) != 32:
-        raise ValueError("AES-256 requires a 32-byte key.")
-    nonce = os.urandom(12)
-    aad = record_id.encode("utf-8")
-    plaintext = json.dumps(record).encode("utf-8")
-    ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
-    return nonce + ciphertext
+def encrypt_record(key: bytes, record: dict, record_id: str) -> bytes:
+    nonce = os.urandom(12)                       # unique 96-bit nonce per encryption
+    ct_and_tag = AESGCM(key).encrypt(
+        nonce, json.dumps(record).encode(), record_id.encode())  # record_id = AAD
+    return nonce + ct_and_tag                    # nonce || ciphertext || 16-byte tag
 
 
-def decrypt_record(blob: bytes, key: bytes, record_id: str) -> dict:
-    if len(blob) < 28:  # 12-byte nonce + at least 16-byte GCM tag
-        raise ValueError("Invalid ciphertext blob.")
-    nonce, ciphertext = blob[:12], blob[12:]
-    aad = record_id.encode("utf-8")
-    plaintext = AESGCM(key).decrypt(nonce, ciphertext, aad)
-    return json.loads(plaintext.decode("utf-8"))
-
-
-def main() -> None:
-    key = AESGCM.generate_key(bit_length=256)
-    record_id = "acc-1001"
-    sample_record = {
-        "owner": "Abebe Kebede",
-        "national_id": "ET-4455-8891",
-        "account_type": "Savings",
-        "balance": 25400.75,
-    }
-
-    stored_blob = encrypt_record(sample_record, key, record_id)
-    print(f"Stored in D2 ({record_id}, hex): {stored_blob.hex()[:64]}...")
-
-    decrypted = decrypt_record(stored_blob, key, record_id)
-    print("Decrypted record:", decrypted)
-
-    # Test 1: Tampered ciphertext byte
-    tampered = bytearray(stored_blob)
-    tampered[-1] ^= 0xFF
-    try:
-        decrypt_record(bytes(tampered), key, record_id)
-        print("Tampered ciphertext: ACCEPTED (unexpected)")
-    except InvalidTag:
-        print("Tampered ciphertext: REJECTED (InvalidTag)")
-
-    # Test 2: Copied blob moved to another row/record_id (AAD mismatch)
-    try:
-        decrypt_record(stored_blob, key, "acc-2002")
-        print("Moved to other row: ACCEPTED (unexpected)")
-    except InvalidTag:
-        print("Moved to other row: REJECTED (AAD mismatch)")
+def decrypt_record(key: bytes, blob: bytes, record_id: str) -> dict:
+    nonce, ct_and_tag = blob[:12], blob[12:]
+    return json.loads(AESGCM(key).decrypt(nonce, ct_and_tag, record_id.encode()))
 
 
 if __name__ == "__main__":
-    main()
+    key = AESGCM.generate_key(bit_length=256)    # 256-bit key from the OS CSPRNG
+    rec = {"owner_id": "U1001", "balance": "152340.75", "name": "Abebe K."}
+    blob = encrypt_record(key, rec, "ACCT_1001")
+    print("decrypted :", decrypt_record(key, blob, "ACCT_1001"))
+    bad = blob[:-1] + bytes([blob[-1] ^ 1])
+    for label, b, rid in [("tampered ciphertext", bad, "ACCT_1001"),
+                          ("swapped record_id (AAD)", blob, "ACCT_1002")]:
+        try:
+            decrypt_record(key, b, rid)
+        except InvalidTag:
+            print(f"rejected  : {label}")
