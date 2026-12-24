@@ -1,6 +1,9 @@
 from functools import wraps
 from typing import Any, Callable
-from auth_service import decode_jwt_secure
+try:  # works as `python -m auth.rbac_and_idor` and as `python auth/rbac_and_idor.py`
+    from .auth_service import decode_jwt_secure, issue_jwt
+except ImportError:
+    from auth_service import decode_jwt_secure, issue_jwt
 
 VALID_ROLES = {"Customer", "Support", "Admin"}
 
@@ -88,8 +91,6 @@ def get_record_secure(record_id: str, token: str) -> dict[str, Any]:
 
 
 def main() -> None:
-    from auth_service import issue_jwt
-
     alice_token = issue_jwt({"username": "alice", "user_id": "usr-101", "role": "Customer"})
     admin_token = issue_jwt({"username": "admin_ops", "user_id": "usr-900", "role": "Admin"})
 

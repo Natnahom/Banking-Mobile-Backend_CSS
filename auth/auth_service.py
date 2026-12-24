@@ -12,7 +12,6 @@ _spec = importlib.util.spec_from_file_location(
 )
 argon = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(argon)
-ph = argon.ph
 verify_password = argon.verify_password
 
 # DEMO fallback only: in production the secret comes from the environment / a secrets manager.
@@ -92,7 +91,7 @@ def main() -> None:
         "alice": {
             "user_id": "usr-101",
             "username": "alice",
-            "password_hash": ph.hash("AlicePass!2026"),
+            "password_hash": argon.hash_password("AlicePass!2026"),
             "role": "Customer",
             "mfa_enabled": True,
             "totp_secret": alice_totp_secret,
@@ -100,7 +99,7 @@ def main() -> None:
         "admin_ops": {
             "user_id": "usr-900",
             "username": "admin_ops",
-            "password_hash": ph.hash("AdminSecure!2026"),
+            "password_hash": argon.hash_password("AdminSecure!2026"),
             "role": "Admin",
             "mfa_enabled": True,
             "totp_secret": admin_totp_secret,
