@@ -3,9 +3,9 @@ import datetime
 import json
 import os
 import time
-import uuid
 from functools import wraps
 from pathlib import Path
+from urllib.parse import unquote_plus
 from typing import Any, Callable
 
 import jwt
@@ -39,6 +39,10 @@ ph = PasswordHasher(
     salt_len=16,
 )
 
+# Verified against when the username is unknown, so response time does not reveal valid accounts.
+DUMMY_HASH = ph.hash("dummy-password")
+
+
 def encrypt_record(record: dict[str, Any], record_id: str) -> str:
     nonce = os.urandom(12)
     aad = record_id.encode("utf-8")
@@ -71,11 +75,18 @@ def verify_transfer(
 # ==============================================================================
 # TASK 3 IDENTITY, JWT (HS256), TOTP MFA & RBAC
 # ==============================================================================
-JWT_SECRET = "examplebank-demo-hs256-secret-key-2026"
+# DEMO ONLY: in production the secret comes from a secrets manager / environment variable.
+JWT_SECRET = os.environ.get("JWT_SECRET", "examplebank-demo-hs256-secret-key-2026")
 JWT_ALGORITHM = "HS256"
 
 def decode_jwt_secure(token: str) -> dict[str, Any]:
-    return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    # Algorithm pinned (blocks alg=none) and the key claims are mandatory.
+    return jwt.decode(
+        token,
+        JWT_SECRET,
+        algorithms=[JWT_ALGORITHM],
+        options={"require": ["exp", "iat", "sub", "role"]},
+    )
 
 def require_role(*allowed_roles: str) -> Callable:
     def decorator(func: Callable) -> Callable:
@@ -190,13 +201,15 @@ def log_event(zone: str, flow: str, status: str, detail: str) -> None:
 # ==============================================================================
 @app.middleware("http")
 async def dmz_waf_middleware(request: Request, call_next: Callable):
-    raw_target = f"{request.url.path}?{request.url.query}"
+    raw_target = unquote_plus(f"{request.url.path}?{request.url.query}")  # decode %20, %2e, ...
     malicious_markers = ("union select", "or 1=1", "drop table", "../", "%2e%2e")
-    if any(m in raw_target.lower() for m in malicious_markers):
-        log_event("DMZ (WAF)", request.url.path, "BLOCKED (403)", "ModSecurity rule triggered on suspicious URI/query")
+    hit = next((m for m in malicious_markers if m in raw_target.lower()), None)
+    if hit:
+        rule = "400003" if hit in ("../", "%2e%2e") else "400002"   # path traversal / SQL injection
+        log_event("DMZ (WAF)", request.url.path, "BLOCKED (403)", f"ModSecurity rule {rule} triggered on suspicious URI/query")
         return JSONResponse(
             status_code=403,
-            content={"detail": "DMZ WAF Blocked: Malicious pattern detected (ModSecurity Rule 100102/100103)."},
+            content={"detail": "DMZ WAF Blocked: Malicious pattern detected (ModSecurity rules 400002/400003)."},
         )
     return await call_next(request)
 
@@ -242,7 +255,7 @@ def get_demo_state():
                 "user_id": u["user_id"],
                 "account_id": u["account_id"],
                 "role": u["role"],
-                "password_hint": {
+                "password_hint": {   # DEMO ONLY: never expose this in a real system
                     "alice": "AlicePass!2026",
                     "bob": "BobPass!2026",
                     "admin_ops": "AdminSecure!2026",
@@ -269,23 +282,17 @@ def get_demo_state():
 @app.post("/api/login")
 def api_login(req: LoginRequest):
     user = D1_CREDENTIALS_STORE.get(req.username)
-    if not user:
-        log_event("Application Zone", "DF1 POST /api/login", "DENIED (401)", f"Unknown user '{req.username}'")
-        raise HTTPException(status_code=401, detail="Invalid credentials.")
-
     try:
-        valid_pw = ph.verify(user["password_hash"], req.password)
+        valid_pw = ph.verify(user["password_hash"] if user else DUMMY_HASH, req.password)
     except (VerifyMismatchError, InvalidHashError):
         valid_pw = False
+    valid_totp = bool(user) and pyotp.TOTP(user["totp_secret"]).verify(req.totp_code.strip(), valid_window=1)
 
-    if not valid_pw:
-        log_event("Application Zone", "DF1 POST /api/login", "DENIED (401)", f"Argon2id mismatch for '{req.username}'")
-        raise HTTPException(status_code=401, detail="Invalid credentials (Argon2id verification failed).")
-
-    totp = pyotp.TOTP(user["totp_secret"])
-    if not totp.verify(req.totp_code.strip(), valid_window=1):
-        log_event("Application Zone", "DF1 POST /api/login", "DENIED (401)", f"Invalid TOTP MFA for '{req.username}'")
-        raise HTTPException(status_code=401, detail="Invalid TOTP MFA code.")
+    if not (user and valid_pw and valid_totp):
+        # The server log keeps the real reason; the client always gets the same generic message.
+        reason = "unknown user" if not user else ("Argon2id mismatch" if not valid_pw else "invalid TOTP code")
+        log_event("Application Zone", "DF1 POST /api/login", "DENIED (401)", f"{reason} for '{req.username}'")
+        raise HTTPException(status_code=401, detail="Invalid credentials.")
 
     now = datetime.datetime.now(datetime.timezone.utc)
     claims = {
@@ -308,7 +315,7 @@ def api_get_record_secure(record_id: str, authorization: str | None = Header(def
     if not row:
         raise HTTPException(status_code=404, detail="Account record not found.")
 
-    if row["owner_id"] != claims["user_id"] and claims["role"] not in {"Admin", "Support"}:
+    if row["owner_id"] != claims["user_id"]:  # strict ownership: no role bypass (least privilege)
         log_event(
             "Application Zone",
             f"DF2 GET /api/record/{record_id}",
@@ -370,7 +377,7 @@ def api_create_transfer(req: TransferRequest, authorization: str | None = Header
         "amount": round(req.amount, 2),
         "currency": "ETB",
         "timestamp": int(time.time()),
-        "nonce": uuid.uuid4().hex[:8],
+        "nonce": os.urandom(16).hex(),  # 128-bit anti-replay nonce
     }
 
     # Client phone signs payload with ECDSA P-256 private key
@@ -380,6 +387,9 @@ def api_create_transfer(req: TransferRequest, authorization: str | None = Header
     received_payload = dict(payload)
     if req.tamper_after_sign:
         received_payload["amount"] = round(req.amount * 10, 2)
+
+    if abs(int(time.time()) - received_payload["timestamp"]) > 120:
+        raise HTTPException(status_code=400, detail="Stale timestamp rejected.")
 
     if received_payload["nonce"] in USED_NONCES:
         raise HTTPException(status_code=409, detail="Replay attack detected: nonce already used.")
@@ -474,12 +484,12 @@ def api_simulate_external_db_probe():
         "Perimeter Firewall (Task 4)",
         "External Host -> Data Zone :5432",
         "DENIED BY ACL",
-        "Cisco ASA OUTSIDE-IN & DATA-IN ACL blocked direct TCP 5432 access to D2 Accounts DB",
+        "Cisco ASA OUTSIDE_IN ACL (only gateway 10.10.1.10:443 is permitted) dropped direct TCP 5432 access to D2",
     )
     return {
         "blocked": True,
         "source": "External Laptop (Internet)",
-        "destination": "10.10.3.11:5432 (D2 Accounts DB)",
-        "rule": "access-list OUTSIDE-IN extended deny ip any any log warnings",
-        "snort_alert": "BANK-IDS Unauthorized access attempt to Data Zone DB (sid:2000001)",
+        "destination": "10.10.3.21:5432 (D2 Accounts DB)",
+        "rule": "access-list OUTSIDE_IN extended deny ip any any log critical",
+        "snort_alert": "SECURITY ALERT: unauthorized direct DB connection attempt (sid:2000001)",
     }
